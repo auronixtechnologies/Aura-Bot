@@ -1,10 +1,10 @@
 from pydantic import BaseModel, Field
 from datetime import datetime
-from typing import List, Optional
+from typing import List, Optional, Literal
 
 class ChatRequest(BaseModel):
     session_id: Optional[str] = Field(None, description="The session ID. If not provided, a new session is created.")
-    message: str = Field(..., description="The user's question.")
+    message: str = Field(..., min_length=1, description="The user's question.")
     debug: Optional[bool] = Field(False, description="Enable debug mode returning scores and chunk details (admin only).")
 
 class SourceInfo(BaseModel):
@@ -38,4 +38,4 @@ class ChatMessageResponse(BaseModel):
 
 class FeedbackRequest(BaseModel):
     chat_id: int = Field(..., description="The message ID of the model response to submit feedback for.")
-    rating: str = Field(..., description="Rating (helpful or not_helpful).")
+    rating: Literal["helpful", "not_helpful"] = Field(..., description="Rating (helpful or not_helpful).")

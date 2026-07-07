@@ -1,10 +1,15 @@
 from pydantic import BaseModel, Field, EmailStr
 from datetime import datetime
-from typing import Optional, Dict, Any, List
+from typing import Optional, Dict, Any, List, Literal
+
+IssueCategory = Literal["Admissions", "Hostel", "Scholarship", "Transport", "Technical Support"]
+LeadStatus = Literal["NEW", "CONTACTED", "PENDING_CONTACT_DETAILS", "QUALIFIED", "CLOSED"]
+LeadScore = Literal["LOW", "MEDIUM", "HIGH"]
+TicketStatus = Literal["OPEN", "IN_PROGRESS", "RESOLVED", "CLOSED"]
 
 class LeadCreate(BaseModel):
     name: str = Field(..., max_length=100)
-    email: str = Field(..., max_length=100)
+    email: EmailStr = Field(..., max_length=100)
     mobile: str = Field(..., max_length=20)
     interested_course: str = Field(..., max_length=100)
     city: Optional[str] = Field(None, max_length=100)
@@ -28,9 +33,9 @@ class LeadResponse(BaseModel):
 
 class TicketCreate(BaseModel):
     student_name: str = Field(..., max_length=100)
-    email: str = Field(..., max_length=100)
+    email: EmailStr = Field(..., max_length=100)
     phone: str = Field(..., max_length=20)
-    issue_category: str = Field(..., max_length=100)  # Admissions, Hostel, Scholarship, Transport, Technical Support
+    issue_category: IssueCategory = Field(...)
     issue_summary: str
 
 class TicketResponse(BaseModel):
@@ -50,10 +55,9 @@ class TicketResponse(BaseModel):
         from_attributes = True
 
 class LeadUpdate(BaseModel):
-    lead_status: Optional[str] = None
-    lead_score: Optional[str] = None
+    lead_status: Optional[LeadStatus] = None
+    lead_score: Optional[LeadScore] = None
 
 class TicketUpdate(BaseModel):
-    status: Optional[str] = None
+    status: Optional[TicketStatus] = None
     assigned_to: Optional[int] = None
-
