@@ -32,6 +32,12 @@ python seed.py
 python main.py
 ```
 
+**Run Celery Workers (For Async Document Ingestion & Chunking):**
+Navigate to the `backend` directory, activate the virtual environment, and run:
+```bash
+celery -A workers.celery_app worker --loglevel=info -P solo
+```
+
 ### 3. Frontend Setup
 Navigate to the `frontend` directory and start the dev server:
 ```bash

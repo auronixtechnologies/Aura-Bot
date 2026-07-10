@@ -1,13 +1,18 @@
 from typing import List, Optional
-from fastapi import APIRouter, Depends, HTTPException, status, Header
+from fastapi import APIRouter, Depends, HTTPException, status, Header, BackgroundTasks
 from sqlalchemy.ext.asyncio import AsyncSession
 from jose import jwt
+import uuid
 from Utils import dependencies as deps
 from Utils.config import settings
-from database import user_repository, observability_repository
+from database import user_repository, observability_repository, visitor_repository, chat_repository
 from schemas.token import TokenPayload
 from services.chat_service import ChatService
-from schemas.chat import ChatRequest, ChatResponse, ChatMessageResponse, FeedbackRequest
+from services.conversational_background_tasks import ConversationalBackgroundTasks
+from schemas.chat import (
+    ChatRequest, ChatResponse, ChatMessageResponse, FeedbackRequest,
+    VisitorRegisterRequest, VisitorRegisterResponse, ConversationResponse, StartConversationRequest
+)
 
 router = APIRouter()
 
@@ -34,12 +39,13 @@ async def get_optional_admin_user(
 @router.post("/", response_model=ChatResponse)
 async def chat_with_bot(
     chat_request: ChatRequest,
+    background_tasks: BackgroundTasks,
     db: AsyncSession = Depends(deps.get_db),
     tenant: dict = Depends(deps.get_current_tenant),
     admin_user: Optional[dict] = Depends(get_optional_admin_user)
 ):
     """
-    Public chatbot endpoint. Send session_id (optional) and message.
+    Public chatbot endpoint. Send session_id (optional), visitor_id, and message.
     Resolves tenant from X-Tenant subdomain header and isolation rules apply.
     Supports debug mode for admin users.
     """
@@ -57,32 +63,47 @@ async def chat_with_bot(
             detail="Debug mode is only accessible to admins."
         )
 
-    result = await ChatService.chat_with_bot(
-        db=db,
-        tenant_id=tenant["id"],
-        user_id=admin_user["id"] if admin_user else None,
-        session_id=chat_request.session_id,
-        message=chat_request.message,
-        debug=debug_mode
+    chat_kwargs = {
+        "db": db,
+        "tenant_id": tenant["id"],
+        "user_id": admin_user["id"] if admin_user else None,
+        "session_id": chat_request.session_id,
+        "message": chat_request.message,
+        "debug": debug_mode
+    }
+    if chat_request.visitor_id is not None:
+        chat_kwargs["visitor_id"] = chat_request.visitor_id
+
+    result = await ChatService.chat_with_bot(**chat_kwargs)
+
+    # Schedule background tasks asynchronously (summary, title, insights)
+    background_tasks.add_task(
+        ConversationalBackgroundTasks.process_background_jobs,
+        db,
+        result["session_id"],
+        tenant["id"],
+        chat_request.message
     )
+
     return result
 
 @router.get("/history", response_model=List[ChatMessageResponse])
 async def get_chat_history(
     session_id: str,
+    visitor_id: Optional[str] = None,
     db: AsyncSession = Depends(deps.get_db),
     tenant: dict = Depends(deps.get_current_tenant)
 ):
     """
     Retrieve message history for a specific chat session.
-    Isolates by checking that the session belongs to the current tenant.
+    Isolates by checking that the session belongs to the current tenant and visitor (if specified).
     """
     if not tenant:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="X-Tenant header is required."
         )
-    return await ChatService.get_history(db, tenant["id"], session_id)
+    return await ChatService.get_history(db, tenant["id"], session_id, visitor_id)
 
 @router.post("/feedback")
 async def submit_feedback(
@@ -214,3 +235,119 @@ async def get_knowledge_gaps(
     if not tenant:
          raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="X-Tenant header is required.")
     return await observability_repository.get_knowledge_gaps(db, tenant["id"], limit)
+
+
+@router.post("/visitor", response_model=VisitorRegisterResponse)
+async def register_visitor(
+    payload: VisitorRegisterRequest,
+    db: AsyncSession = Depends(deps.get_db),
+    tenant: dict = Depends(deps.get_current_tenant)
+):
+    if not tenant:
+        raise HTTPException(status_code=400, detail="X-Tenant header is required.")
+    
+    visitor_id = payload.visitor_id
+    if not visitor_id:
+        visitor_id = str(uuid.uuid4())
+        
+    visitor = await visitor_repository.get_visitor(db, visitor_id, tenant["id"])
+    if not visitor:
+        visitor = await visitor_repository.create_visitor(
+            session=db,
+            visitor_id=visitor_id,
+            tenant_id=tenant["id"],
+            preferred_language=payload.preferred_language,
+            device_hash=payload.device_hash
+        )
+    else:
+        await visitor_repository.update_visitor_last_seen(db, visitor_id)
+        
+    return {
+        "visitor_id": visitor["id"],
+        "status": visitor["status"]
+    }
+
+
+@router.get("/conversations", response_model=List[ConversationResponse])
+async def list_conversations(
+    visitor_id: str,
+    limit: int = 10,
+    offset: int = 0,
+    db: AsyncSession = Depends(deps.get_db),
+    tenant: dict = Depends(deps.get_current_tenant)
+):
+    if not tenant:
+        raise HTTPException(status_code=400, detail="X-Tenant header is required.")
+        
+    # Security check: Ensure visitor belongs to this tenant
+    visitor = await visitor_repository.get_visitor(db, visitor_id, tenant["id"])
+    if not visitor:
+        raise HTTPException(status_code=403, detail="Unauthorized access to this tenant's conversations.")
+        
+    sessions = await chat_repository.list_conversations_for_visitor(
+        session=db,
+        visitor_id=visitor_id,
+        tenant_id=tenant["id"],
+        limit=limit,
+        offset=offset
+    )
+    return sessions
+
+
+@router.post("/conversations", response_model=ConversationResponse)
+async def start_conversation(
+    payload: StartConversationRequest,
+    db: AsyncSession = Depends(deps.get_db),
+    tenant: dict = Depends(deps.get_current_tenant)
+):
+    if not tenant:
+        raise HTTPException(status_code=400, detail="X-Tenant header is required.")
+        
+    # Security check: Ensure visitor belongs to this tenant
+    visitor = await visitor_repository.get_visitor(db, payload.visitor_id, tenant["id"])
+    if not visitor:
+        raise HTTPException(status_code=403, detail="Unauthorized visitor.")
+        
+    session_id = str(uuid.uuid4())
+    session_obj = await chat_repository.create_chat_session(
+        session=db,
+        session_id=session_id,
+        tenant_id=tenant["id"],
+        user_id=None,
+        visitor_id=payload.visitor_id
+    )
+    
+    # Save a default title if provided
+    if payload.title:
+        await chat_repository.update_session_summary_and_title(db, session_id, title=payload.title)
+        session_obj = dict(session_obj)
+        session_obj["title"] = payload.title
+        
+    return session_obj
+
+
+@router.get("/conversation/{session_id}", response_model=ConversationResponse)
+async def get_conversation_details(
+    session_id: str,
+    visitor_id: str,
+    db: AsyncSession = Depends(deps.get_db),
+    tenant: dict = Depends(deps.get_current_tenant)
+):
+    if not tenant:
+        raise HTTPException(status_code=400, detail="X-Tenant header is required.")
+        
+    # Security check: Ensure visitor belongs to tenant
+    visitor = await visitor_repository.get_visitor(db, visitor_id, tenant["id"])
+    if not visitor:
+        raise HTTPException(status_code=403, detail="Access denied.")
+        
+    session_obj = await chat_repository.get_chat_session(db, session_id, tenant["id"])
+    if not session_obj:
+        raise HTTPException(status_code=404, detail="Conversation not found.")
+        
+    # Security check: Ensure session belongs to visitor
+    if session_obj.get("visitor_id") != visitor_id:
+        raise HTTPException(status_code=403, detail="Access denied.")
+        
+    return session_obj
+

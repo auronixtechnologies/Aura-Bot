@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { getTenants, createTenant, deleteTenant, activateTenant, deactivateTenant } from '../lib/api';
 import AppSidebar from '../components/AppSidebar';
+import { SidebarContext } from '../components/TenantResolver';
 import { Building2, Plus, Trash2, X } from 'lucide-react';
 
 export default function Dashboard({ setToken }) {
@@ -71,6 +72,8 @@ export default function Dashboard({ setToken }) {
     }
   };
 
+  const { collapsed } = React.useContext(SidebarContext);
+
   return (
     <div className="min-h-screen bg-background flex">
       <AppSidebar 
@@ -80,7 +83,7 @@ export default function Dashboard({ setToken }) {
         setActiveTab={setActiveTab} 
       />
 
-      <main className="flex-1 ml-64 p-8 lg:p-12">
+      <main className={`flex-1 p-8 lg:p-12 transition-all duration-300 ${collapsed ? 'ml-28' : 'ml-64'}`}>
         <div className="flex justify-between items-center mb-10">
           <div>
             <h2 className="text-3xl font-black text-gray-900 tracking-tight">Platform Overview</h2>

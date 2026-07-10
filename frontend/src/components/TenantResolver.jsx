@@ -2,11 +2,24 @@ import React, { useEffect, useState } from 'react';
 import { getTenantBySubdomain } from '../lib/api';
 
 export const TenantContext = React.createContext(null);
+export const SidebarContext = React.createContext({
+  collapsed: false,
+  toggleCollapsed: () => {}
+});
 
 export default function TenantResolver({ children }) {
   const [tenant, setTenant] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [collapsed, setCollapsed] = useState(
+    localStorage.getItem('sidebar_collapsed') === 'true'
+  );
+
+  const toggleCollapsed = () => {
+    const newVal = !collapsed;
+    setCollapsed(newVal);
+    localStorage.setItem('sidebar_collapsed', String(newVal));
+  };
 
   useEffect(() => {
     const resolveTenant = async () => {
@@ -78,7 +91,9 @@ export default function TenantResolver({ children }) {
 
   return (
     <TenantContext.Provider value={tenant}>
-      {children}
+      <SidebarContext.Provider value={{ collapsed, toggleCollapsed }}>
+        {children}
+      </SidebarContext.Provider>
     </TenantContext.Provider>
   );
 }

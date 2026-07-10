@@ -4,8 +4,36 @@ from typing import List, Optional, Literal
 
 class ChatRequest(BaseModel):
     session_id: Optional[str] = Field(None, description="The session ID. If not provided, a new session is created.")
+    visitor_id: Optional[str] = Field(None, description="The browser's persistent visitor ID.")
     message: str = Field(..., min_length=1, description="The user's question.")
     debug: Optional[bool] = Field(False, description="Enable debug mode returning scores and chunk details (admin only).")
+
+class VisitorRegisterRequest(BaseModel):
+    visitor_id: Optional[str] = None
+    preferred_language: Optional[str] = None
+    device_hash: Optional[str] = None
+
+class VisitorRegisterResponse(BaseModel):
+    visitor_id: str
+    status: str
+
+class ConversationResponse(BaseModel):
+    id: str
+    visitor_id: str
+    title: Optional[str] = None
+    summary: Optional[str] = None
+    status: str
+    message_count: int
+    estimated_token_count: int
+    created_at: datetime
+    last_activity_at: datetime
+
+    class Config:
+        from_attributes = True
+
+class StartConversationRequest(BaseModel):
+    visitor_id: str
+    title: Optional[str] = None
 
 class SourceInfo(BaseModel):
     document: str = Field(..., description="Name of the source document.")

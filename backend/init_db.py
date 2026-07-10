@@ -2,7 +2,7 @@ import asyncio
 from sqlalchemy import text
 from core.database import engine, Base
 # Import models to register them on Base.metadata
-from models import tenant, user, domain, knowledge_document, knowledge_chunk, chat_session, chat_message, retrieval_log, failed_query, chat_feedback, student_lead, support_ticket
+from models import tenant, user, domain, knowledge_document, knowledge_chunk, chat_session, chat_message, retrieval_log, failed_query, chat_feedback, student_lead, support_ticket, visitor, conversation_insight
 
 async def init_db():
     print("Creating database tables...")

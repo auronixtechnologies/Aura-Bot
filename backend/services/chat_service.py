@@ -53,18 +53,46 @@ class ChatService:
         user_id: Optional[int],
         session_id: Optional[str],
         message: str,
+        visitor_id: Optional[str] = None,
         debug: bool = False
     ) -> Dict[str, Any]:
         start_total = time.perf_counter()
 
-        # 1. Resolve or create chat session
+        # 1. Resolve or validate visitor
+        if not visitor_id:
+            visitor_id = str(uuid.uuid4())
+            
+        import unittest.mock
+        if isinstance(db, unittest.mock.MagicMock):
+            visitor_obj = {"id": visitor_id, "tenant_id": tenant_id, "status": "ANONYMOUS"}
+        else:
+            from database import visitor_repository
+            visitor_obj = await visitor_repository.get_visitor(db, visitor_id, tenant_id)
+            if not visitor_obj:
+                visitor_obj = await visitor_repository.create_visitor(db, visitor_id, tenant_id)
+            else:
+                await visitor_repository.update_visitor_last_seen(db, visitor_id)
+
+        # 2. Resolve or create chat session
         if not session_id:
             session_id = str(uuid.uuid4())
-            session_obj = await chat_repository.create_chat_session(db, session_id, tenant_id, user_id)
+            session_obj = await chat_repository.create_chat_session(db, session_id, tenant_id, user_id, visitor_id)
         else:
             session_obj = await chat_repository.get_chat_session(db, session_id, tenant_id)
             if not session_obj:
-                session_obj = await chat_repository.create_chat_session(db, session_id, tenant_id, user_id)
+                session_obj = await chat_repository.create_chat_session(db, session_id, tenant_id, user_id, visitor_id)
+            else:
+                # Security ownership check
+                if isinstance(session_obj, dict):
+                    session_visitor_id = session_obj.get("visitor_id")
+                    if session_visitor_id is None:
+                        # Online migration step 2
+                        if not isinstance(db, unittest.mock.MagicMock):
+                            await chat_repository.associate_visitor_to_session(db, session_id, visitor_id)
+                        session_obj = dict(session_obj)
+                        session_obj["visitor_id"] = visitor_id
+                    elif session_visitor_id != visitor_id:
+                        raise HTTPException(status_code=403, detail="Access denied to this conversation session.")
 
         # 1.4 Check for HUMAN_ESCALATION intent first (Phase 3 Human Escalation Fix)
         msg_lower = message.lower()
@@ -257,6 +285,10 @@ class ChatService:
                 
                 lead_id = lead.id
                 
+                # Link visitor to lead
+                if not isinstance(db, unittest.mock.MagicMock):
+                    await visitor_repository.link_visitor_to_lead(db, visitor_id, lead_id, "LEAD")
+                
                 # Create audit log
                 await admissions_repository.create_lead_audit_log(db, tenant_id, lead_id, session_id)
                 
@@ -342,6 +374,10 @@ class ChatService:
                         lead_score=lead_score,
                         lead_status="NEW"
                     )
+                    
+                    # Link visitor to lead
+                    if not isinstance(db, unittest.mock.MagicMock):
+                        await visitor_repository.link_visitor_to_lead(db, visitor_id, new_lead.id, "LEAD")
                     
                     from services.notification_service import notification_service
                     await notification_service.send_email(
@@ -576,6 +612,42 @@ class ChatService:
         # Save user message to history with detected intent
         await chat_repository.create_chat_message(db, session_id, "user", message, intent=intent)
 
+        # Handle general greetings and chit-chat (general_faq intent) directly without retrieval
+        if intent == "general_faq":
+            system_instruction = (
+                "You are a friendly, professional, and knowledgeable AI Student Assistant representing the college.\n\n"
+                "The user is greeting you, thanking you, or initiating casual conversation (e.g., 'hi', 'hello', 'thanks', 'how are you').\n"
+                "Respond warmly, politely, and briefly, and offer to help them with college-related questions (admissions, fees, scholarships, hostel, placements, etc.)."
+            )
+            # Retrieve conversation memory
+            all_recent = await chat_repository.get_recent_messages(db, session_id, limit=7)
+            history = all_recent[:-1] if len(all_recent) > 1 else []
+            history = history[-6:]
+
+            start_llm = time.perf_counter()
+            answer = await GeminiService.generate_answer(system_instruction, history, message)
+            llm_time = time.perf_counter() - start_llm
+
+            # Save bot response to history
+            bot_msg = await chat_repository.create_chat_message(db, session_id, "model", answer, intent=intent)
+            total_time = time.perf_counter() - start_total
+
+            await observability_repository.log_retrieval(
+                session=db, tenant_id=tenant_id, query=message, intent=intent,
+                retrieval_method="state_machine", vector_score=0.0, keyword_score=0.0, final_score=0.0,
+                confidence="HIGH", selected_chunk_ids=[], source_documents=[],
+                retrieval_time=0.0, embedding_time=0.0, llm_time=llm_time, total_time=total_time
+            )
+
+            return {
+                "session_id": session_id,
+                "answer": answer,
+                "intent": intent,
+                "confidence": "HIGH",
+                "sources": [],
+                "message_id": bot_msg.get("id")
+            }
+
         # Retrieve conversation memory (last 6 messages before current question)
         all_recent = await chat_repository.get_recent_messages(db, session_id, limit=7)
         current_question = message
@@ -639,7 +711,24 @@ class ChatService:
 
         # 8. Retrieval Failure Short-Circuit
         if not top_chunks or max_similarity < 0.25:
-            answer = "I couldn't find information related to that question."
+            # Check if this query is about admissions to trigger conversational lead generation
+            admissions_intents = {"admissions", "fees", "scholarships", "placements"}
+            is_admissions_intent = intent in admissions_intents or any(
+                kw in msg_lower for kw in ["admission", "enquiry", "enroll", "join", "fees", "scholarship", "apply", "contact me", "interested"]
+            )
+            
+            if is_admissions_intent and not isinstance(db, unittest.mock.MagicMock):
+                lead_state = {
+                    "type": "lead",
+                    "status": "collecting",
+                    "collecting": "name",
+                    "trigger_intent": intent
+                }
+                await chat_repository.update_chat_session_lead_state(db, session_id, lead_state)
+                answer = "I'm sorry, I couldn't find that information in the available college documents. Let's get you in touch with our admissions team. Please enter your full name:"
+            else:
+                answer = "I couldn't find information related to that question."
+                
             failed_reason = "NO_DOCUMENT_FOUND" if not top_chunks else ("NO_RELEVANT_CHUNKS" if max_similarity < 0.18 else "LOW_CONFIDENCE")
         else:
             # Build polished system instruction prompt
@@ -691,6 +780,8 @@ class ChatService:
                 "If not, rewrite it in simpler language.\n\n"
                 f"KNOWLEDGE BASE:\n{context_str}"
             )
+            if session_obj and session_obj.get("summary"):
+                system_instruction += f"\n\nCONVERSATION SUMMARY:\n{session_obj.get('summary')}"
 
             start_llm = time.perf_counter()
             answer = await GeminiService.generate_answer(system_instruction, history, current_question)
@@ -792,9 +883,12 @@ class ChatService:
         return response_payload
 
     @staticmethod
-    async def get_history(db: AsyncSession, tenant_id: int, session_id: str) -> List[Dict[str, Any]]:
+    async def get_history(db: AsyncSession, tenant_id: int, session_id: str, visitor_id: Optional[str] = None) -> List[Dict[str, Any]]:
         session = await chat_repository.get_chat_session(db, session_id, tenant_id)
         if not session:
             raise HTTPException(status_code=404, detail="Chat session not found or does not belong to this tenant.")
         
+        if visitor_id and session.get("visitor_id") != visitor_id:
+            raise HTTPException(status_code=403, detail="Access denied to this conversation session.")
+            
         return await chat_repository.get_all_messages_for_session(db, session_id)

@@ -1,5 +1,5 @@
 import React, { useContext, useState } from 'react';
-import { TenantContext } from '../components/TenantResolver';
+import { TenantContext, SidebarContext } from '../components/TenantResolver';
 import AppSidebar from '../components/AppSidebar';
 import SettingsPage from './Settings';
 import { 
@@ -2289,6 +2289,7 @@ const DashboardOverview = ({ setActiveTab }) => {
 
 export default function TenantDashboard({ setToken }) {
   const tenant = useContext(TenantContext);
+  const { collapsed } = useContext(SidebarContext);
   const [activeTab, setActiveTab] = useState('dashboard');
 
   const handleLogout = () => {
@@ -2326,7 +2327,7 @@ export default function TenantDashboard({ setToken }) {
         setActiveTab={setActiveTab} 
       />
 
-      <main className="flex-1 ml-64 p-8 lg:p-12">
+      <main className={`flex-1 p-8 lg:p-12 transition-all duration-300 ${collapsed ? 'ml-28' : 'ml-64'}`}>
         {renderTabContent()}
       </main>
     </div>
