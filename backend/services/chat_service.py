@@ -498,7 +498,8 @@ class ChatService:
 
         # Check if user responded "yes" to the previous bot call to action (Feature 9)
         recent_msgs = await chat_repository.get_recent_messages(db, session_id, limit=2)
-        is_positive_response = message.lower().strip() in ["yes", "yeah", "yep", "sure", "please", "y"]
+        normalized_msg = message.lower().strip().replace(",", "")
+        is_positive_response = normalized_msg in ["yes", "yeah", "yep", "sure", "please", "y", "yes please"]
         if is_positive_response and recent_msgs:
             last_bot_msg = recent_msgs[-1] if recent_msgs else None
             if last_bot_msg and last_bot_msg.get("role") == "model" and "Would you like our admissions team to contact you?" in last_bot_msg.get("message", ""):
