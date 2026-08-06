@@ -49,7 +49,13 @@ export default function TenantResolver({ children }) {
       try {
         const data = await getTenantBySubdomain(subdomain);
         setTenant(data);
+        if (data && data.name) {
+          document.title = `${data.name} | Aura AI Admissions`;
+        } else {
+          document.title = 'Aura | AI College Admissions';
+        }
       } catch (err) {
+        document.title = 'Aura | AI College Admissions';
         setError(err.response?.status === 404 ? 'College not found' : 'Connection error');
       } finally {
         setLoading(false);
@@ -61,10 +67,17 @@ export default function TenantResolver({ children }) {
 
   if (loading) {
     return (
-      <div className="h-screen flex items-center justify-center bg-background">
-        <div className="flex flex-col items-center gap-4">
-          <div className="animate-spin rounded-full h-12 w-12 border-b-2 border-blue-600"></div>
-          <p className="text-gray-600 font-medium text-lg">Resolving College Identity...</p>
+      <div className="h-screen flex items-center justify-center bg-slate-50">
+        <div className="flex flex-col items-center gap-4 text-center">
+          <div className="w-14 h-14 rounded-2xl bg-indigo-600 text-white flex items-center justify-center shadow-lg shadow-indigo-200 animate-pulse">
+            <svg className="w-8 h-8" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2">
+              <path strokeLinecap="round" strokeLinejoin="round" d="M13 10V3L4 14h7v7l9-11h-7z" />
+            </svg>
+          </div>
+          <div>
+            <h3 className="font-extrabold text-gray-900 text-lg">Aura AI</h3>
+            <p className="text-gray-500 font-medium text-xs mt-0.5">Loading College Admissions Portal...</p>
+          </div>
         </div>
       </div>
     );

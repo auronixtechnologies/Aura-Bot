@@ -385,6 +385,35 @@ const ChatMessage = ({
             </form>
           )}
 
+          {/* Recommendation Chips */}
+          {!isUser && text && (
+            <div className="pt-3 flex flex-wrap gap-1.5 animate-in fade-in duration-300">
+              {(() => {
+                const lower = text.toLowerCase();
+                let chips = [];
+                if (lower.includes('fee') || lower.includes('cost') || lower.includes('tuition')) {
+                  chips = ['Scholarships', 'Hostel Fees', 'Admission Process'];
+                } else if (lower.includes('placement') || lower.includes('salary') || lower.includes('company')) {
+                  chips = ['Top Recruiters', 'Internships', 'Salary Statistics'];
+                } else if (lower.includes('hostel') || lower.includes('room') || lower.includes('accommodation')) {
+                  chips = ['Transport', 'Campus Facilities', 'Mess Details'];
+                } else {
+                  chips = ['Courses Offered', 'Eligibility Criteria', 'Contact Admissions'];
+                }
+                return chips.map((chip, cIdx) => (
+                  <button
+                    key={cIdx}
+                    onClick={() => onSend && onSend(chip)}
+                    disabled={sending}
+                    className="px-2.5 py-1 bg-indigo-50/80 hover:bg-indigo-100 text-indigo-700 border border-indigo-100/80 rounded-lg text-[11px] font-bold transition-all cursor-pointer hover:-translate-y-0.5 active:scale-95 disabled:opacity-50"
+                  >
+                    ✨ {chip}
+                  </button>
+                ));
+              })()}
+            </div>
+          )}
+
           {/* Sources Footnote */}
           {msg.sources && msg.sources.length > 0 && (
             <div className="mt-3 pt-2.5 border-t border-gray-100 flex items-center gap-1.5 text-[11px] text-gray-400">
