@@ -2,6 +2,11 @@ import React, { useContext, useState } from 'react';
 import { TenantContext, SidebarContext } from '../components/TenantResolver';
 import AppSidebar from '../components/AppSidebar';
 import SettingsPage from './Settings';
+import ChatWelcome from '../components/ChatWelcome';
+import ChatMessage from '../components/ChatMessage';
+import { ThinkingIndicator, CardSkeleton, TableSkeleton } from '../components/SkeletonLoaders';
+import EmptyState from '../components/EmptyState';
+import ToastNotification from '../components/ToastNotification';
 import { 
   Building2, 
   MessageSquare, 
@@ -333,18 +338,17 @@ const renderMessageContent = (text, isUser = false) => {
       <p key={idx} className={`text-sm leading-relaxed mb-2 last:mb-0 ${isUser ? 'text-white' : 'text-slate-700'}`}>
         {processed}
       </p>
-    );
+);
   });
 };
 
 const ChatPlayground = ({ tenantName }) => {
-  const [messages, setMessages] = useState([
-    {
-      role: 'model',
-      message: `Hi there! I am the AI assistant for ${tenantName}. Ask me anything about admissions, eligibility, courses, fees, hostels, or placements!`,
-      created_at: new Date()
-    }
-  ]);
+  const tenant = useContext(TenantContext);
+  const primaryColor = tenant?.primary_color || '#E76F51';
+  const logoUrl = tenant?.logo_url;
+
+  const [started, setStarted] = useState(false);
+  const [messages, setMessages] = useState([]);
   const [input, setInput] = useState('');
   const [sessionId, setSessionId] = useState(null);
   const [sending, setSending] = useState(false);
@@ -360,15 +364,10 @@ const ChatPlayground = ({ tenantName }) => {
     }
   }, [messages, sending]);
 
-  const suggestedPrompts = [
-    "Where is Study World College of Engineering located?",
-    "What B.E. courses are offered?",
-    "What is the fee payment deadline?",
-    "Who are the major recruiters?"
-  ];
-
   const handleSend = async (messageText) => {
     if (!messageText.trim() || sending) return;
+
+    if (!started) setStarted(true);
 
     const userMsg = { role: 'user', message: messageText, created_at: new Date() };
     setMessages((prev) => [...prev, userMsg]);
@@ -391,7 +390,7 @@ const ChatPlayground = ({ tenantName }) => {
     } catch (err) {
       const errMsg = {
         role: 'model',
-        message: "Sorry, I encountered an error communicating with the AI server. Make sure your Gemini API key is configured correctly in the backend .env and uvicorn is running.",
+        message: "Sorry, I encountered an issue reaching the AI backend service. Please try asking again in a moment.",
         created_at: new Date()
       };
       setMessages((prev) => [...prev, errMsg]);
@@ -400,363 +399,134 @@ const ChatPlayground = ({ tenantName }) => {
     }
   };
 
-  const renderMessageBubbleContent = (msg) => {
-    const text = msg.message;
-    const isUser = msg.role === 'user';
-    
-    if (isUser) {
-      return renderMessageContent(text, true);
+  const handleStartConversation = () => {
+    setStarted(true);
+    if (messages.length === 0) {
+      setMessages([
+        {
+          role: 'model',
+          message: `Hello! I am **Aura**, your AI Admission Assistant for **${tenantName}**. Ask me anything about courses, fee structures, scholarships, hostel facilities, or campus placement statistics!`,
+          created_at: new Date()
+        }
+      ]);
     }
-    
-    // 1. Consent request
-    if (text.includes("Would you like our admissions team to contact you?")) {
-      return (
-        <div className="space-y-3">
-          {renderMessageContent(text, false)}
-          <div className="flex flex-wrap gap-2 pt-1">
-            <button
-              onClick={() => handleSend("Yes, please")}
-              disabled={sending}
-              className="px-4 py-2 bg-[#E76F51] text-white rounded-xl text-xs font-bold hover:bg-[#E76F51]/90 hover:-translate-y-0.5 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-            >
-              Yes, please
-            </button>
-            <button
-              onClick={() => handleSend("No, thanks")}
-              disabled={sending}
-              className="px-4 py-2 bg-gray-100 text-gray-700 rounded-xl text-xs font-bold hover:bg-gray-200 hover:-translate-y-0.5 active:scale-95 transition-all cursor-pointer disabled:opacity-50"
-            >
-              No, thanks
-            </button>
-          </div>
-        </div>
-      );
+  };
+
+  const handleSelectSuggestion = (query) => {
+    handleStartConversation();
+    handleSend(query);
+  };
+
+  const handleRegenerate = () => {
+    const lastUserMsg = [...messages].reverse().find((m) => m.role === 'user');
+    if (lastUserMsg) {
+      handleSend(lastUserMsg.message);
     }
-    
-    // 2. Collecting Name
-    if (text.includes("Please enter your full name:")) {
-      return (
-        <div className="space-y-3">
-          {renderMessageContent(text, false)}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const val = e.target.elements.nameVal.value.trim();
-              if (val) {
-                handleSend(val);
-                e.target.reset();
-              }
-            }}
-            className="flex gap-2 pt-1"
-          >
-            <input
-              name="nameVal"
-              type="text"
-              required
-              placeholder="e.g. John Doe"
-              className="bg-[#FAF7F2] border border-[#F2E4C5] rounded-xl px-3 py-2 text-xs focus:border-[#E76F51] focus:outline-none transition-all flex-1 text-gray-900 font-semibold"
-            />
-            <button
-              type="submit"
-              disabled={sending}
-              className="px-3.5 py-2 bg-[#E76F51] text-white rounded-xl text-xs font-bold hover:bg-[#E76F51]/95 transition-all cursor-pointer active:scale-95"
-            >
-              Submit
-            </button>
-          </form>
-        </div>
-      );
-    }
-    
-    // 3. Collecting Email
-    if (text.includes("Please enter your email address:")) {
-      return (
-        <div className="space-y-3">
-          {renderMessageContent(text, false)}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const val = e.target.elements.emailVal.value.trim();
-              if (val) {
-                handleSend(val);
-                e.target.reset();
-              }
-            }}
-            className="flex gap-2 pt-1"
-          >
-            <input
-              name="emailVal"
-              type="email"
-              required
-              placeholder="e.g. john@example.com"
-              className="bg-[#FAF7F2] border border-[#F2E4C5] rounded-xl px-3 py-2 text-xs focus:border-[#E76F51] focus:outline-none transition-all flex-1 text-gray-900 font-semibold"
-            />
-            <button
-              type="submit"
-              disabled={sending}
-              className="px-3.5 py-2 bg-[#E76F51] text-white rounded-xl text-xs font-bold hover:bg-[#E76F51]/95 transition-all cursor-pointer active:scale-95"
-            >
-              Submit
-            </button>
-          </form>
-        </div>
-      );
-    }
-    
-    // 4. Collecting Phone
-    if (text.includes("Please enter your mobile/phone number:")) {
-      return (
-        <div className="space-y-3">
-          {renderMessageContent(text, false)}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const val = e.target.elements.phoneVal.value.trim();
-              if (val) {
-                handleSend(val);
-                e.target.reset();
-              }
-            }}
-            className="flex gap-2 pt-1"
-          >
-            <input
-              name="phoneVal"
-              type="tel"
-              required
-              placeholder="e.g. 9876543210"
-              className="bg-[#FAF7F2] border border-[#F2E4C5] rounded-xl px-3 py-2 text-xs focus:border-[#E76F51] focus:outline-none transition-all flex-1 text-gray-900 font-semibold"
-            />
-            <button
-              type="submit"
-              disabled={sending}
-              className="px-3.5 py-2 bg-[#E76F51] text-white rounded-xl text-xs font-bold hover:bg-[#E76F51]/95 transition-all cursor-pointer active:scale-95"
-            >
-              Submit
-            </button>
-          </form>
-        </div>
-      );
-    }
-    
-    // 5. Collecting Course
-    if (text.includes("What course or program are you interested in?")) {
-      return (
-        <div className="space-y-3">
-          {renderMessageContent(text, false)}
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              const val = e.target.elements.courseVal.value.trim();
-              if (val) {
-                handleSend(val);
-                e.target.reset();
-              }
-            }}
-            className="flex gap-2 pt-1"
-          >
-            <input
-              name="courseVal"
-              type="text"
-              required
-              placeholder="e.g. B.E. Computer Science"
-              className="bg-[#FAF7F2] border border-[#F2E4C5] rounded-xl px-3 py-2 text-xs focus:border-[#E76F51] focus:outline-none transition-all flex-1 text-gray-900 font-semibold"
-            />
-            <button
-              type="submit"
-              disabled={sending}
-              className="px-3.5 py-2 bg-[#E76F51] text-white rounded-xl text-xs font-bold hover:bg-[#E76F51]/95 transition-all cursor-pointer active:scale-95"
-            >
-              Submit
-            </button>
-          </form>
-        </div>
-      );
-    }
-    
-    return renderMessageContent(text, false);
   };
 
   return (
-    <div className="space-y-6 max-w-4xl animate-in fade-in duration-300">
-      <div>
-        <h2 className="text-3xl font-black text-gray-900 tracking-tight">AI Chat Simulator</h2>
-        <p className="mt-1 text-gray-500 font-medium">
-          Test student RAG enquiries, intent routing, and conversational callback workflows.
-        </p>
+    <div className="space-y-6 max-w-5xl mx-auto animate-in fade-in duration-300">
+      <div className="flex items-center justify-between">
+        <div>
+          <h2 className="text-3xl font-black text-gray-900 tracking-tight">AI Admission Assistant</h2>
+          <p className="mt-1 text-gray-500 font-medium text-sm">
+            Live interactive RAG student simulator powered by your institution's indexed Knowledge Base.
+          </p>
+        </div>
+        {started && (
+          <button
+            onClick={() => {
+              setStarted(false);
+              setMessages([]);
+              setSessionId(null);
+            }}
+            className="px-3.5 py-1.5 bg-gray-100 hover:bg-gray-200 text-gray-700 text-xs font-bold rounded-xl transition-all cursor-pointer"
+          >
+            Reset Chat
+          </button>
+        )}
       </div>
 
-      <div className="grid grid-cols-1 md:grid-cols-4 gap-6">
-        {/* Suggested prompts sidebar */}
-        <div className="bg-white p-5 rounded-2xl border border-[#F2E4C5] shadow-sm space-y-4 h-fit hover:shadow-md transition-all duration-300">
-          <h3 className="font-extrabold text-[#2D3436] text-xs uppercase tracking-wider">Common Questions</h3>
-          <p className="text-[11px] text-gray-400 font-semibold leading-relaxed">
-            Click any question to quickly query the knowledge base:
-          </p>
-          <div className="flex flex-col gap-2">
-            {suggestedPrompts.map((prompt, idx) => (
-              <button
-                key={idx}
-                onClick={() => handleSend(prompt)}
-                disabled={sending}
-                className="text-left p-3 rounded-xl border border-[#F2E4C5]/60 hover:border-[#E76F51] hover:bg-[#FAF7F2] text-xs font-bold text-gray-700 transition-all cursor-pointer disabled:opacity-50 active:scale-[0.98]"
-              >
-                {prompt}
-              </button>
-            ))}
-          </div>
+      {!started ? (
+        <div className="bg-white rounded-3xl border border-gray-200/90 shadow-md overflow-hidden">
+          <ChatWelcome
+            onStart={handleStartConversation}
+            onSelectSuggestion={handleSelectSuggestion}
+          />
         </div>
-
-        {/* Chat Playground Area */}
-        <div className="md:col-span-3 bg-white rounded-2xl border border-[#F2E4C5] shadow-sm flex flex-col h-[calc(100vh-230px)] min-h-[400px] max-h-[580px] overflow-hidden hover:shadow-md transition-all duration-300">
-          
-          {/* Branded Identity Header */}
-          <div className="px-6 py-4 border-b border-[#F2E4C5] bg-[#FAF7F2]/50 flex items-center justify-between shrink-0">
+      ) : (
+        <div className="bg-white rounded-3xl border border-gray-200/90 shadow-md flex flex-col h-[calc(100vh-220px)] min-h-[500px] max-h-[640px] overflow-hidden">
+          {/* Header */}
+          <div className="px-6 py-4 border-b border-gray-100 bg-gray-50/70 flex items-center justify-between shrink-0">
             <div className="flex items-center gap-3">
-              <div className="w-10 h-10 bg-[#E76F51]/10 text-[#E76F51] rounded-xl flex items-center justify-center border border-[#E76F51]/20 shadow-sm">
-                <Building2 className="w-5 h-5" />
+              <div 
+                className="w-10 h-10 rounded-2xl text-white flex items-center justify-center shadow-xs"
+                style={{ backgroundColor: primaryColor }}
+              >
+                <Bot className="w-5 h-5" />
               </div>
               <div>
-                <h4 className="font-extrabold text-gray-900 text-sm">Admissions AI Assistant</h4>
+                <h4 className="font-bold text-gray-900 text-sm">{tenantName} AI Bot</h4>
                 <div className="flex items-center gap-1.5 mt-0.5">
-                  <span className="w-2 h-2 rounded-full bg-[#5B8A72] animate-pulse"></span>
-                  <span className="text-[9px] font-bold text-[#5B8A72] uppercase tracking-wider">Active & Online</span>
+                  <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
+                  <span className="text-[10px] font-bold text-emerald-700 uppercase tracking-wider">Aura RAG Engine Ready</span>
                 </div>
               </div>
             </div>
             {sessionId && (
-              <span className="text-[9px] font-mono text-gray-400 font-bold bg-[#FAF7F2] px-2 py-0.5 rounded border border-[#F2E4C5]/60">
-                Session: {String(sessionId).slice(0, 8)}
+              <span className="text-[10px] font-mono text-gray-500 font-bold bg-white px-2.5 py-1 rounded-lg border border-gray-200 shadow-2xs">
+                Session ID: {String(sessionId).slice(0, 8)}
               </span>
             )}
           </div>
 
-          {/* Chat Messages Feed / Empty State */}
-          <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-6 space-y-4 bg-[#FAF7F2]/30 flex flex-col">
-            {messages.length === 1 ? (
-              /* Centered Empty State */
-              <div className="flex-1 flex flex-col items-center justify-center text-center p-8 max-w-lg mx-auto space-y-5 my-auto">
-                <div className="w-14 h-14 bg-[#E76F51]/10 text-[#E76F51] rounded-2xl flex items-center justify-center border border-[#E76F51]/20 shadow-sm">
-                  <span className="text-2xl">🤖</span>
-                </div>
-                <div className="space-y-1.5">
-                  <h3 className="font-extrabold text-xl text-gray-900 tracking-tight">How can I help you today?</h3>
-                  <p className="text-[11px] text-gray-400 font-semibold leading-relaxed">
-                    I am the Admissions Assistant for {tenantName}. Click any category to start a simulated enquiry:
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 gap-2 w-full pt-1.5">
-                  {[
-                    { label: '🎓 Admissions', q: 'What B.E. courses are offered and eligibility criteria?' },
-                    { label: '💰 Scholarships', q: 'Are there merit scholarships?' },
-                    { label: '🏠 Hostel Facilities', q: 'Tell me about hostel rooms and mess details.' },
-                    { label: '📈 Placements', q: 'What is the placement percentage and recruiters?' },
-                    { label: '🚍 Transport', q: 'What bus routes are available?' },
-                    { label: '📚 Courses', q: 'Can you list all the academic programs?' }
-                  ].map((item, idx) => (
-                    <button
-                      key={idx}
-                      onClick={() => handleSend(item.q)}
-                      disabled={sending}
-                      className="p-3 text-left bg-white border border-[#F2E4C5]/85 hover:border-[#E76F51] hover:bg-[#FAF7F2] rounded-xl text-xs font-bold text-gray-700 transition-all cursor-pointer shadow-sm active:scale-95 disabled:opacity-50"
-                    >
-                      {item.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              /* Message list (ignoring the redundant first model message) */
-              messages.slice(1).map((msg, idx) => (
-                <div
-                  key={idx}
-                  className={`flex gap-3 max-w-[85%] ${
-                    msg.role === 'user' ? 'ml-auto flex-row-reverse' : 'mr-auto'
-                  }`}
-                >
-                  {msg.role !== 'user' && (
-                    <div className="w-8 h-8 rounded-lg bg-[#E76F51]/10 text-[#E76F51] border border-[#E76F51]/20 flex items-center justify-center shrink-0 text-xs font-bold">
-                      🤖
-                    </div>
-                  )}
-                  <div className="space-y-2">
-                    <div
-                      className={`p-4 rounded-2xl text-sm leading-relaxed ${
-                        msg.role === 'user'
-                          ? 'bg-[#E76F51] text-white rounded-tr-none shadow-sm'
-                          : 'bg-white text-[#2D3436] border border-[#F2E4C5]/80 rounded-tl-none shadow-sm'
-                      }`}
-                    >
-                      {renderMessageBubbleContent(msg)}
-                    </div>
-
-                    {/* Citations Card display */}
-                    {msg.sources && msg.sources.length > 0 && (
-                      <div className="space-y-1.5 mt-1 px-1">
-                        <span className="text-[9px] font-extrabold text-gray-400 uppercase tracking-wider block">Sources Cited:</span>
-                        <div className="flex flex-wrap gap-1.5">
-                          {msg.sources.map((src, sIdx) => (
-                            <div
-                              key={sIdx}
-                              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-[#F2E4C5] text-[10px] font-semibold text-gray-700 hover:bg-[#FAF7F2] hover:-translate-y-0.5 transition-all shadow-sm cursor-pointer"
-                              title={`Derived from ${src.document}`}
-                            >
-                              <FileText className="w-3 h-3 text-[#E76F51]" />
-                              <span className="truncate max-w-[100px]">{src.document}</span>
-                              {src.page && (
-                                <span className="bg-[#FAF7F2] text-gray-500 border border-[#F2E4C5]/50 px-1 rounded text-[8px] font-bold">
-                                  Pg. {src.page}
-                                </span>
-                              )}
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </div>
-              ))
-            )}
+          {/* Messages Feed */}
+          <div ref={chatContainerRef} className="flex-1 overflow-y-auto p-6 space-y-6 bg-slate-50/40">
+            {messages.map((msg, idx) => (
+              <ChatMessage
+                key={idx}
+                msg={msg}
+                primaryColor={primaryColor}
+                logoUrl={logoUrl}
+                onSend={handleSend}
+                sending={sending}
+                onRegenerate={idx === messages.length - 1 && msg.role === 'model' ? handleRegenerate : null}
+              />
+            ))}
 
             {sending && (
-              <div className="flex gap-3 mr-auto max-w-[80%] items-center">
-                <div className="w-8 h-8 rounded-lg bg-[#E76F51]/10 text-[#E76F51] border border-[#E76F51]/20 flex items-center justify-center shrink-0 text-xs font-bold">
-                  🤖
-                </div>
-                <div className="p-4 rounded-2xl bg-white border border-[#F2E4C5]/80 rounded-tl-none shadow-sm flex items-center gap-1">
-                  <span className="w-2 h-2 bg-[#E76F51] rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
-                  <span className="w-2 h-2 bg-[#E76F51] rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
-                  <span className="w-2 h-2 bg-[#E76F51] rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
-                </div>
-              </div>
+              <ThinkingIndicator primaryColor={primaryColor} />
             )}
           </div>
 
-          {/* Form input field */}
+          {/* Chat Input Form */}
           <form
             onSubmit={(e) => {
               e.preventDefault();
               handleSend(input);
             }}
-            className="p-4 border-t border-[#F2E4C5] bg-white flex gap-3 shrink-0"
+            className="p-4 bg-white border-t border-gray-100 flex gap-2 items-center"
           >
             <input
               type="text"
-              placeholder="Ask a question about admissions..."
               value={input}
               onChange={(e) => setInput(e.target.value)}
+              placeholder="Ask Aura anything about admissions, courses, fees, hostels..."
               disabled={sending}
-              className="flex-1 rounded-xl border border-gray-200 px-4 py-2.5 text-sm focus:border-[#E76F51] focus:outline-none transition-all disabled:opacity-50 text-gray-900 font-semibold"
+              className="flex-1 bg-gray-50 border border-gray-200 rounded-2xl px-4 py-3 text-sm focus:outline-none focus:border-indigo-500 focus:bg-white transition-all text-gray-900 font-medium placeholder-gray-400"
             />
             <button
               type="submit"
               disabled={!input.trim() || sending}
-              className="bg-[#E76F51] hover:bg-[#C44536] text-white font-bold px-5 py-2.5 rounded-xl text-sm transition-all shadow-sm active:scale-95 disabled:opacity-50 flex items-center gap-1 cursor-pointer"
+              className="px-5 py-3 text-white rounded-2xl text-sm font-bold shadow-xs hover:shadow-md transition-all active:scale-95 cursor-pointer disabled:opacity-50 flex items-center gap-1.5 shrink-0"
+              style={{ backgroundColor: primaryColor }}
             >
-              Send
+              <span>Send</span>
+              <ChevronRight className="w-4 h-4" />
             </button>
           </form>
         </div>
-      </div>
+      )}
     </div>
   );
 };

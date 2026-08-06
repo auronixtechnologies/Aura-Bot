@@ -1,8 +1,12 @@
 import React, { useState, useEffect, useContext, useRef } from 'react';
 import { TenantContext } from '../components/TenantResolver';
+import ChatWelcome from '../components/ChatWelcome';
+import ChatMessage from '../components/ChatMessage';
+import { ThinkingIndicator } from '../components/SkeletonLoaders';
 import { 
   Building2, Lock, User, MessageSquare, Plus, FolderHeart, 
-  ChevronRight, ChevronLeft, LogIn, Loader2, Sparkles, MessageCircle, AlertCircle, FileText
+  ChevronRight, ChevronLeft, LogIn, Loader2, Sparkles, MessageCircle, AlertCircle, FileText,
+  Bot, GraduationCap, DollarSign, Home, TrendingUp
 } from 'lucide-react';
 import { 
   login, registerVisitor, getVisitorConversations, 
@@ -488,99 +492,28 @@ export default function TenantLogin({ setToken }) {
                   <span className="text-xs font-semibold text-gray-500">Loading conversation history...</span>
                 </div>
               ) : messages.length === 0 ? (
-                /* Empty state */
-                <div className="flex-1 flex flex-col items-center justify-center text-center p-8 max-w-lg mx-auto space-y-6 my-auto">
-                  <div className="w-14 h-14 bg-indigo-500/10 text-indigo-600 rounded-2xl flex items-center justify-center border border-indigo-500/20 shadow-sm text-2xl">
-                    🤖
-                  </div>
-                  <div className="space-y-1.5">
-                    <h3 className="font-extrabold text-xl text-gray-900 tracking-tight">How can I assist you with admissions?</h3>
-                    <p className="text-[11px] text-gray-400 font-semibold leading-relaxed">
-                      I can help with course details, merits, hostel costs, placement figures, and key deadlines. Click a prompt or ask your own question below:
-                    </p>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2.5 w-full pt-2">
-                    {[
-                      { label: '🎓 Course Details', q: 'What B.E. courses are offered and eligibility criteria?' },
-                      { label: '💰 Scholarship Merits', q: 'Are there merit scholarships?' },
-                      { label: '🏠 Hostels', q: 'Tell me about hostel rooms and mess details.' },
-                      { label: '📈 Placement Record', q: 'What is the placement percentage and recruiters?' }
-                    ].map((item, idx) => (
-                      <button
-                        key={idx}
-                        onClick={() => handleSend(item.q)}
-                        disabled={sending}
-                        className="p-3.5 text-left bg-white border border-gray-200/80 hover:border-indigo-500 hover:bg-indigo-50/10 rounded-xl text-xs font-bold text-gray-700 transition-all cursor-pointer shadow-sm active:scale-95 disabled:opacity-50"
-                      >
-                        {item.label}
-                      </button>
-                    ))}
-                  </div>
+                <div className="flex-1 flex flex-col items-center justify-center my-auto">
+                  <ChatWelcome
+                    onStart={() => handleSend("Hello, tell me about admissions")}
+                    onSelectSuggestion={(query) => handleSend(query)}
+                  />
                 </div>
               ) : (
                 /* Messages list */
                 messages.map((msg, idx) => (
-                  <div
+                  <ChatMessage
                     key={idx}
-                    className={`flex gap-3 max-w-[85%] ${
-                      msg.role === 'user' ? 'ml-auto flex-row-reverse' : 'mr-auto'
-                    }`}
-                  >
-                    {msg.role !== 'user' && (
-                      <div className="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-600 border border-indigo-500/20 flex items-center justify-center shrink-0 text-xs font-bold shadow-sm">
-                        🤖
-                      </div>
-                    )}
-                    <div className="space-y-2">
-                      <div
-                        className={`p-4 rounded-2xl text-sm leading-relaxed ${
-                          msg.role === 'user'
-                            ? 'bg-indigo-600 text-white rounded-tr-none shadow-sm'
-                            : 'bg-white text-[#2D3436] border border-gray-100 rounded-tl-none shadow-sm'
-                        }`}
-                      >
-                        {renderMessageBubbleContent(msg)}
-                      </div>
-
-                      {/* Source Citations */}
-                      {msg.sources && msg.sources.length > 0 && (
-                        <div className="space-y-1.5 mt-1 px-1">
-                          <span className="text-[9px] font-extrabold text-gray-400 uppercase tracking-wider block">Sources Cited:</span>
-                          <div className="flex flex-wrap gap-1.5">
-                            {msg.sources.map((src, sIdx) => (
-                              <div
-                                key={sIdx}
-                                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white border border-gray-200 text-[10px] font-semibold text-gray-700 hover:bg-slate-50 transition-all shadow-sm"
-                                title={`Derived from ${src.document}`}
-                              >
-                                <FileText className="w-3 h-3 text-indigo-500" />
-                                <span className="truncate max-w-[120px]">{src.document}</span>
-                                {src.page && (
-                                  <span className="bg-slate-100 text-gray-500 border border-gray-200/50 px-1 rounded text-[8px] font-bold">
-                                    Pg. {src.page}
-                                  </span>
-                                )}
-                              </div>
-                            ))}
-                          </div>
-                        </div>
-                      )}
-                    </div>
-                  </div>
+                    msg={msg}
+                    primaryColor={tenant?.primary_color || '#E76F51'}
+                    logoUrl={tenant?.logo_url}
+                    onSend={handleSend}
+                    sending={sending}
+                  />
                 ))
               )}
 
               {sending && (
-                <div className="flex gap-3 mr-auto max-w-[80%] items-center">
-                  <div className="w-8 h-8 rounded-lg bg-indigo-500/10 text-indigo-600 border border-indigo-500/20 flex items-center justify-center shrink-0 text-xs font-bold">
-                    🤖
-                  </div>
-                  <div className="p-4 rounded-2xl bg-white border border-gray-100 rounded-tl-none shadow-sm flex items-center gap-1.5">
-                    <span className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce" style={{ animationDelay: '0ms' }}></span>
-                    <span className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce" style={{ animationDelay: '150ms' }}></span>
-                    <span className="w-2 h-2 bg-indigo-500 rounded-full animate-bounce" style={{ animationDelay: '300ms' }}></span>
-                  </div>
-                </div>
+                <ThinkingIndicator primaryColor={tenant?.primary_color || '#E76F51'} />
               )}
             </div>
 
