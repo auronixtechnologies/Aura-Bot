@@ -6,11 +6,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from fastapi import HTTPException
 from database import chat_repository, observability_repository
 from services.gemini_service import GeminiService
+from services.llm_service import LLMService
 from services.local_guardrail_service import LocalGuardrailService
 from services.local_intent_router import LocalIntentRouter
 from services.hybrid_retrieval_service import HybridRetrievalService
 from services.cache_service import CacheService
 from services.lead_extraction_service import LeadExtractionService
+from Utils.config import settings
 from schemas.chat import SourceInfo
 from typing import Optional, Dict, Any, List
 
@@ -338,128 +340,174 @@ class ChatService:
         if lead_state and lead_state.get("status") != "idle":
             current_field = lead_state.get("collecting")
             state_type = lead_state.get("type")
-            
-            lead_state[current_field] = message.strip()
-            
-            if state_type == "lead":
-                fields_sequence = ["name", "email", "phone", "course"]
-                next_index = fields_sequence.index(current_field) + 1
-                if next_index < len(fields_sequence):
-                    next_field = fields_sequence[next_index]
-                    lead_state["collecting"] = next_field
-                    
-                    prompts = {
-                        "email": "Thank you. Please enter your email address:",
-                        "phone": "Thank you. Please enter your mobile/phone number:",
-                        "course": "Thank you. What course or program are you interested in?"
-                    }
-                    answer = prompts[next_field]
-                    await chat_repository.update_chat_session_lead_state(db, session_id, lead_state)
-                else:
-                    trigger_intent = lead_state.get("trigger_intent", "admissions")
-                    lead_score = "LOW"
-                    if trigger_intent in ["admissions", "fees", "scholarships", "placements"]:
-                        lead_score = "HIGH"
-                    elif trigger_intent in ["academics", "faculty", "facilities", "transport", "hostel"]:
-                        lead_score = "MEDIUM"
+            msg_clean = message.strip()
+            msg_lower = msg_clean.lower()
+
+            # A. Check for explicit cancellation/exit triggers
+            exit_triggers = ["cancel", "stop", "exit", "nevermind", "no thanks", "abort", "reset"]
+            if msg_lower in exit_triggers or (len(msg_clean.split()) <= 3 and any(t in msg_lower for t in ["cancel", "stop", "nevermind"])):
+                await chat_repository.update_chat_session_lead_state(db, session_id, None)
+                answer = "Lead registration cancelled. How else can I help you today?"
+                await chat_repository.create_chat_message(db, session_id, "user", message, intent="cancel")
+                bot_msg = await chat_repository.create_chat_message(db, session_id, "model", answer, intent="cancel")
+                return {
+                    "session_id": session_id,
+                    "answer": answer,
+                    "intent": "cancel",
+                    "confidence": "HIGH",
+                    "sources": [],
+                    "message_id": bot_msg.get("id")
+                }
+
+            # B. Check for intent switch / question detection
+            intent_data = LocalIntentRouter.classify_intent(message)
+            detected_intent = intent_data["intent"]
+            query_keywords = [
+                "tell me", "what is", "what are", "how to", "where is", "can you", 
+                "details", "fee", "fees", "scholarship", "hostel", "cse", "ece", "mech",
+                "civil", "it", "course", "eligibility", "admission", "placements", "branch"
+            ]
+            is_question = "?" in message or any(kw in msg_lower for kw in query_keywords) or detected_intent not in ["unknown", "greetings"]
+
+            is_valid_slot_value = True
+            if current_field in ["name", "student_name"]:
+                if is_question:
+                    is_valid_slot_value = False
+            elif current_field == "email":
+                extracted_email = LeadExtractionService.extract_details(message).get("email")
+                if not extracted_email and is_question:
+                    is_valid_slot_value = False
+            elif current_field == "phone":
+                extracted_phone = LeadExtractionService.extract_details(message).get("phone")
+                if not extracted_phone and is_question:
+                    is_valid_slot_value = False
+
+            if not is_valid_slot_value:
+                # User typed a question/query instead of answering slot prompt!
+                # Clear active lead state and let the execution flow to RAG QA below.
+                await chat_repository.update_chat_session_lead_state(db, session_id, None)
+            else:
+                lead_state[current_field] = msg_clean
+                
+                if state_type == "lead":
+                    fields_sequence = ["name", "email", "phone", "course"]
+                    next_index = fields_sequence.index(current_field) + 1
+                    if next_index < len(fields_sequence):
+                        next_field = fields_sequence[next_index]
+                        lead_state["collecting"] = next_field
                         
-                    from database import admissions_repository
-                    new_lead = await admissions_repository.create_lead(
-                        session=db,
-                        tenant_id=tenant_id,
-                        name=lead_state.get("name"),
-                        email=lead_state.get("email"),
-                        mobile=lead_state.get("phone"),
-                        interested_course=lead_state.get("course"),
-                        lead_score=lead_score,
-                        lead_status="NEW"
-                    )
-                    
-                    # Link visitor to lead
-                    if not isinstance(db, unittest.mock.MagicMock):
-                        await visitor_repository.link_visitor_to_lead(db, visitor_id, new_lead.id, "LEAD")
-                    
-                    from services.notification_service import notification_service
-                    await notification_service.send_email(
-                        to_email=lead_state.get("email"),
-                        subject="Thank you for your enquiry!",
-                        body=f"Hi {lead_state.get('name')},\n\nWe have received your enquiry for {lead_state.get('course')}. Our admissions team will contact you shortly."
-                    )
-                    
-                    answer = "Thank you! Your information has been registered. An admissions officer will get in touch with you shortly."
-                    await chat_repository.update_chat_session_lead_state(db, session_id, None)
-                    
-            elif state_type == "escalation":
-                fields_sequence = ["student_name", "email", "phone", "issue_summary"]
-                next_index = fields_sequence.index(current_field) + 1
-                if next_index < len(fields_sequence):
-                    next_field = fields_sequence[next_index]
-                    lead_state["collecting"] = next_field
-                    
-                    prompts = {
-                        "email": "Thank you. Please enter your email address:",
-                        "phone": "Thank you. Please enter your mobile/phone number:",
-                        "issue_summary": "Thank you. Please provide a brief summary of the issue or question you want to talk to staff about:"
-                    }
-                    answer = prompts[next_field]
-                    await chat_repository.update_chat_session_lead_state(db, session_id, lead_state)
-                else:
-                    chat_history = await chat_repository.get_all_messages_for_session(db, session_id)
-                    formatted_transcript = []
-                    for msg in chat_history:
-                        formatted_transcript.append({
-                            "role": msg.get("role"),
-                            "message": msg.get("message"),
-                            "intent": msg.get("intent"),
-                            "timestamp": msg.get("created_at").isoformat() if msg.get("created_at") else None
-                        })
-                    
-                    trigger_intent = lead_state.get("trigger_intent", "Admissions")
-                    issue_category = trigger_intent.capitalize() if trigger_intent else "General Support"
-                    if issue_category == "Grievance":
-                        issue_category = "Technical Support"
+                        prompts = {
+                            "email": "Thank you. Please enter your email address:",
+                            "phone": "Thank you. Please enter your mobile/phone number:",
+                            "course": "Thank you. What course or program are you interested in?"
+                        }
+                        answer = prompts[next_field]
+                        await chat_repository.update_chat_session_lead_state(db, session_id, lead_state)
+                    else:
+                        trigger_intent = lead_state.get("trigger_intent", "admissions")
+                        lead_score = "LOW"
+                        if trigger_intent in ["admissions", "fees", "scholarships", "placements"]:
+                            lead_score = "HIGH"
+                        elif trigger_intent in ["academics", "faculty", "facilities", "transport", "hostel"]:
+                            lead_score = "MEDIUM"
+                            
+                        from database import admissions_repository
+                        new_lead = await admissions_repository.create_lead(
+                            session=db,
+                            tenant_id=tenant_id,
+                            name=lead_state.get("name"),
+                            email=lead_state.get("email"),
+                            mobile=lead_state.get("phone"),
+                            interested_course=lead_state.get("course"),
+                            lead_score=lead_score,
+                            lead_status="NEW"
+                        )
+                        
+                        # Link visitor to lead
+                        if not isinstance(db, unittest.mock.MagicMock):
+                            await visitor_repository.link_visitor_to_lead(db, visitor_id, new_lead.id, "LEAD")
+                        
+                        from services.notification_service import notification_service
+                        await notification_service.send_email(
+                            to_email=lead_state.get("email"),
+                            subject="Thank you for your enquiry!",
+                            body=f"Hi {lead_state.get('name')},\n\nWe have received your enquiry for {lead_state.get('course')}. Our admissions team will contact you shortly."
+                        )
+                        
+                        answer = "Thank you! Your information has been registered. An admissions officer will get in touch with you shortly."
+                        await chat_repository.update_chat_session_lead_state(db, session_id, None)
+                        
+                elif state_type == "escalation":
+                    fields_sequence = ["student_name", "email", "phone", "issue_summary"]
+                    next_index = fields_sequence.index(current_field) + 1
+                    if next_index < len(fields_sequence):
+                        next_field = fields_sequence[next_index]
+                        lead_state["collecting"] = next_field
+                        
+                        prompts = {
+                            "email": "Thank you. Please enter your email address:",
+                            "phone": "Thank you. Please enter your mobile/phone number:",
+                            "issue_summary": "Thank you. Please provide a brief summary of the issue or question you want to talk to staff about:"
+                        }
+                        answer = prompts[next_field]
+                        await chat_repository.update_chat_session_lead_state(db, session_id, lead_state)
+                    else:
+                        chat_history = await chat_repository.get_all_messages_for_session(db, session_id)
+                        formatted_transcript = []
+                        for msg in chat_history:
+                            formatted_transcript.append({
+                                "role": msg.get("role"),
+                                "message": msg.get("message"),
+                                "intent": msg.get("intent"),
+                                "timestamp": msg.get("created_at").isoformat() if msg.get("created_at") else None
+                            })
+                        
+                        trigger_intent = lead_state.get("trigger_intent", "Admissions")
+                        issue_category = trigger_intent.capitalize() if trigger_intent else "General Support"
+                        if issue_category == "Grievance":
+                            issue_category = "Technical Support"
 
-                    from database import admissions_repository
-                    new_ticket = await admissions_repository.create_ticket(
-                        session=db,
-                        tenant_id=tenant_id,
-                        student_name=lead_state.get("student_name"),
-                        email=lead_state.get("email"),
-                        phone=lead_state.get("phone"),
-                        issue_category=issue_category,
-                        issue_summary=lead_state.get("issue_summary"),
-                        chat_transcript={"history": formatted_transcript},
-                        status="OPEN"
-                    )
+                        from database import admissions_repository
+                        new_ticket = await admissions_repository.create_ticket(
+                            session=db,
+                            tenant_id=tenant_id,
+                            student_name=lead_state.get("student_name"),
+                            email=lead_state.get("email"),
+                            phone=lead_state.get("phone"),
+                            issue_category=issue_category,
+                            issue_summary=lead_state.get("issue_summary"),
+                            chat_transcript={"history": formatted_transcript},
+                            status="OPEN"
+                        )
 
-                    from services.notification_service import notification_service
-                    await notification_service.send_email(
-                        to_email=lead_state.get("email"),
-                        subject=f"Support Ticket #{new_ticket.id} Created",
-                        body=f"Hi {lead_state.get('student_name')},\n\nWe have created support ticket #{new_ticket.id} for category '{issue_category}'. A staff member will call you shortly."
-                    )
-                    
-                    answer = f"Thank you! Support ticket #{new_ticket.id} has been created. A staff member will contact you shortly."
-                    await chat_repository.update_chat_session_lead_state(db, session_id, None)
+                        from services.notification_service import notification_service
+                        await notification_service.send_email(
+                            to_email=lead_state.get("email"),
+                            subject=f"Support Ticket #{new_ticket.id} Created",
+                            body=f"Hi {lead_state.get('student_name')},\n\nWe have created support ticket #{new_ticket.id} for category '{issue_category}'. A staff member will call you shortly."
+                        )
+                        
+                        answer = f"Thank you! Support ticket #{new_ticket.id} has been created. A staff member will contact you shortly."
+                        await chat_repository.update_chat_session_lead_state(db, session_id, None)
 
-            await chat_repository.create_chat_message(db, session_id, "user", message, intent=lead_state.get("trigger_intent", "unknown"))
-            bot_msg = await chat_repository.create_chat_message(db, session_id, "model", answer, intent=lead_state.get("trigger_intent", "unknown"))
-            
-            await observability_repository.log_retrieval(
-                session=db, tenant_id=tenant_id, query=message, intent=lead_state.get("trigger_intent", "unknown"),
-                retrieval_method="state_machine", vector_score=0.0, keyword_score=0.0, final_score=0.0,
-                confidence="HIGH", selected_chunk_ids=[], source_documents=[],
-                retrieval_time=0.0, embedding_time=0.0, llm_time=0.0, total_time=time.perf_counter() - start_total
-            )
+                await chat_repository.create_chat_message(db, session_id, "user", message, intent=lead_state.get("trigger_intent", "unknown"))
+                bot_msg = await chat_repository.create_chat_message(db, session_id, "model", answer, intent=lead_state.get("trigger_intent", "unknown"))
+                
+                await observability_repository.log_retrieval(
+                    session=db, tenant_id=tenant_id, query=message, intent=lead_state.get("trigger_intent", "unknown"),
+                    retrieval_method="state_machine", vector_score=0.0, keyword_score=0.0, final_score=0.0,
+                    confidence="HIGH", selected_chunk_ids=[], source_documents=[],
+                    retrieval_time=0.0, embedding_time=0.0, llm_time=0.0, total_time=time.perf_counter() - start_total
+                )
 
-            return {
-                "session_id": session_id,
-                "answer": answer,
-                "intent": lead_state.get("trigger_intent", "unknown"),
-                "confidence": "HIGH",
-                "sources": [],
-                "message_id": bot_msg.get("id")
-            }
+                return {
+                    "session_id": session_id,
+                    "answer": answer,
+                    "intent": lead_state.get("trigger_intent", "unknown"),
+                    "confidence": "HIGH",
+                    "sources": [],
+                    "message_id": bot_msg.get("id")
+                }
 
         # Check if the user is directly asking to escalate to staff (Feature 2)
         msg_lower = message.lower()
@@ -471,7 +519,15 @@ class ChatService:
             "contact a human",
             "human support",
             "talk to staff",
-            "connect to a staff"
+            "connect to a staff",
+            "haven't been contacted",
+            "havent been contacted",
+            "nobody contacted",
+            "no one contacted",
+            "didn't get a call",
+            "didnt get a call",
+            "support ticket",
+            "create a ticket"
         ]
         if any(trigger in msg_lower for trigger in escalation_triggers):
             lead_state = {
@@ -626,7 +682,7 @@ class ChatService:
             history = history[-6:]
 
             start_llm = time.perf_counter()
-            answer = await GeminiService.generate_answer(system_instruction, history, message)
+            answer, llm_provider = await LLMService.generate_answer(system_instruction, history, message)
             llm_time = time.perf_counter() - start_llm
 
             # Save bot response to history
@@ -646,20 +702,22 @@ class ChatService:
                 "intent": intent,
                 "confidence": "HIGH",
                 "sources": [],
-                "message_id": bot_msg.get("id")
+                "message_id": bot_msg.get("id"),
+                "llm_provider": llm_provider,
+                "model": settings.GROQ_MODEL if llm_provider == "groq" else "gemini-2.5-flash-lite"
             }
 
-        # Retrieve conversation memory (last 6 messages before current question)
-        all_recent = await chat_repository.get_recent_messages(db, session_id, limit=7)
+        # Retrieve conversation memory (last 4 messages for token optimization)
+        all_recent = await chat_repository.get_recent_messages(db, session_id, limit=5)
         current_question = message
         
         # History messages (excluding the last one which is the current query)
         history = all_recent[:-1] if len(all_recent) > 1 else []
-        history = history[-6:]
+        history = history[-4:]
 
-        # 6. Retrieve chunks via Hybrid Retrieval
+        # 6. Retrieve chunks via Hybrid Retrieval (Limit top 3 chunks for token efficiency)
         retrieved = await HybridRetrievalService.retrieve_chunks(
-            db, tenant_id, current_question, limit=5, return_timings=True
+            db, tenant_id, current_question, limit=3, return_timings=True
         )
         if isinstance(retrieved, tuple):
             top_chunks, timings = retrieved
@@ -709,6 +767,7 @@ class ChatService:
 
         failed_reason = None
         llm_time = 0.0
+        llm_provider = "none"
 
         # 8. Retrieval Failure Short-Circuit
         if not top_chunks or max_similarity < 0.25:
@@ -726,9 +785,30 @@ class ChatService:
                     "trigger_intent": intent
                 }
                 await chat_repository.update_chat_session_lead_state(db, session_id, lead_state)
-                answer = "I'm sorry, I couldn't find that information in the available college documents. Let's get you in touch with our admissions team. Please enter your full name:"
+                answer = "I'm sorry, I couldn't find that specific detail in our college documents. Let's get you in touch with our admissions team! Please enter your full name:"
             else:
-                answer = "I couldn't find information related to that question."
+                # Strictly refuse non-college/out-of-domain requests (e.g. puzzles, riddles, games, general coding/homework)
+                # Fetch tenant/college name if available
+                college_name = "our college"
+                try:
+                    from database import tenant_repository
+                    tenant_info = await tenant_repository.get_tenant_by_id(db, tenant_id)
+                    if tenant_info and tenant_info.get("name"):
+                        college_name = tenant_info.get("name")
+                except Exception:
+                    pass
+
+                system_instruction = (
+                    f"You are a strictly dedicated AI Assistant for {college_name}.\n"
+                    "Your ONLY task is to assist with questions directly related to this college (admissions, courses, fees, scholarships, hostel, placements, campus facilities, etc.).\n\n"
+                    "CRITICAL RULE FOR OUT-OF-DOMAIN REQUESTS:\n"
+                    "If the user asks for anything NOT related to the college (such as solving puzzles, riddles, games, personal advice, writing general code, or non-college trivia):\n"
+                    f"You MUST politely decline and say: 'I'm sorry, I can't help with that. Please ask me anything related to {college_name}, and I'll be happy to help!'\n"
+                    "DO NOT solve the puzzle, riddle, or out-of-domain request under any circumstances."
+                )
+                start_llm = time.perf_counter()
+                answer, llm_provider = await LLMService.generate_answer(system_instruction, history, current_question)
+                llm_time = time.perf_counter() - start_llm
                 
             failed_reason = "NO_DOCUMENT_FOUND" if not top_chunks else ("NO_RELEVANT_CHUNKS" if max_similarity < 0.18 else "LOW_CONFIDENCE")
         else:
@@ -785,7 +865,7 @@ class ChatService:
                 system_instruction += f"\n\nCONVERSATION SUMMARY:\n{session_obj.get('summary')}"
 
             start_llm = time.perf_counter()
-            answer = await GeminiService.generate_answer(system_instruction, history, current_question)
+            answer, llm_provider = await LLMService.generate_answer(system_instruction, history, current_question)
             llm_time = time.perf_counter() - start_llm
 
             # AI Admissions Assistant Call-To-Action (Feature 9):
@@ -837,7 +917,9 @@ class ChatService:
             "intent": intent,
             "confidence": confidence,
             "sources": sources_list,
-            "message_id": bot_msg.get("id")
+            "message_id": bot_msg.get("id"),
+            "llm_provider": llm_provider,
+            "model": settings.GROQ_MODEL if llm_provider == "groq" else "gemini-2.5-flash-lite"
         }
 
         # Cache successful response for future queries

@@ -41,7 +41,8 @@ class GeminiService:
         def _call_generate():
             model = genai.GenerativeModel(
                 model_name="gemini-2.5-flash-lite",
-                system_instruction=system_instruction
+                system_instruction=system_instruction,
+                generation_config=genai.GenerationConfig(max_output_tokens=1200)
             )
             response = model.generate_content(contents)
             return response.text
@@ -56,6 +57,9 @@ class GeminiService:
                 "contents": contents,
                 "systemInstruction": {
                     "parts": [{"text": system_instruction}]
+                },
+                "generationConfig": {
+                    "maxOutputTokens": 1200
                 }
             }
             async with httpx.AsyncClient() as client:

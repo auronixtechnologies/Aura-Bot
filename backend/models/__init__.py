@@ -13,7 +13,9 @@ from models.student_lead import StudentLead
 from models.support_ticket import SupportTicket
 from models.lead_audit_log import LeadAuditLog
 from models.visitor import Visitor
+from models.visitor_profile import VisitorProfile
 from models.conversation_insight import ConversationInsight
+
 
 
 

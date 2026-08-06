@@ -48,8 +48,9 @@ class LocalIntentRouter:
             "issue", "support", "ragging", "helpline", "dispute"
         ],
         "general_faq": [
-            "hi", "hello", "hey", "good morning", "good afternoon", 
-            "thank you", "thanks", "how are you", "greetings"
+            "hi", "hello", "hey", "good morning", "good afternoon", "good evening",
+            "thank you", "thanks", "how are you", "greetings", "riddle", "joke",
+            "who are you", "what can you do", "help me", "can you help"
         ]
     }
 

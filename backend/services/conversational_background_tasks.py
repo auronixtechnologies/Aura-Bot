@@ -3,6 +3,7 @@
 from sqlalchemy.ext.asyncio import AsyncSession
 from database import chat_repository, insights_repository
 from services.gemini_service import GeminiService
+from services.llm_service import LLMService
 from Utils.config import settings
 from typing import Dict, Any, List
 
@@ -37,7 +38,7 @@ class ConversationalBackgroundTasks:
                     total_char_len >= settings.TITLE_MINIMUM_CHARACTER_COUNT):
                     # Generate title using the first user message
                     first_msg = user_msgs[0].get("message", "")
-                    generated_title = await GeminiService.generate_title(first_msg)
+                    generated_title, _ = await LLMService.generate_title(first_msg)
                     await chat_repository.update_session_summary_and_title(
                         db, session_id, title=generated_title
                     )
@@ -49,14 +50,14 @@ class ConversationalBackgroundTasks:
                 # Retrieve all messages to generate new summary
                 messages = await chat_repository.get_all_messages_for_session(db, session_id)
                 # Take recent messages since the last summary (or the whole history for first time)
-                generated_summary = await GeminiService.generate_summary(current_summary, messages)
+                generated_summary, _ = await LLMService.generate_summary(current_summary, messages)
                 await chat_repository.update_session_summary_and_title(
                     db, session_id, summary=generated_summary
                 )
 
             # 4. CRM Insights Extraction
             messages = await chat_repository.get_all_messages_for_session(db, session_id)
-            extracted_insights = await GeminiService.extract_insights(messages)
+            extracted_insights = await LLMService.extract_insights(messages)
             
             await insights_repository.create_insight(
                 session=db,
